@@ -2,23 +2,26 @@
 #include <string>
 #include <fstream>
 #include <iomanip>
+#include <cstring>
+#include <limits>
 using namespace std;
 
 // ==========================================
 // 1. ARRAY STATIS & KONSTANTA
 // ==========================================
 const int JUM_GIZI = 5;
-const float SKOR_AMAN = 90.0;
-string namaGizi[JUM_GIZI] = {"Karbohidrat", "Protein", "Lemak", "Sayuran", "Buah"};
+const float SKOR_AMAN = 90.0f;
+const int LEBAR_TABEL = 135;
+const string namaGizi[JUM_GIZI] = {"Karbohidrat", "Protein", "Lemak", "Sayuran", "Buah"};
 
 // ==========================================
 // 2. ENUM
 // ==========================================
 enum Jenjang { SD = 1, SMP, SMA, POSYANDU };
-string namaJenjang[5] = {"", "SD", "SMP", "SMA", "Posyandu"};
+const string namaJenjang[5] = {"", "SD", "SMP", "SMA", "Posyandu"};
 
 // Array 2D: Standar minimal gizi tiap jenjang {Karbo, Protein, Lemak, Sayur, Buah}
-float standarGizi[5][JUM_GIZI] = {
+const float standarGizi[5][JUM_GIZI] = {
     {0, 0, 0, 0, 0},          // index 0 tidak dipakai
     {80, 50, 20, 75, 100},    // 1. SD
     {100, 65, 25, 100, 120},  // 2. SMP
@@ -27,7 +30,7 @@ float standarGizi[5][JUM_GIZI] = {
 };
 
 // Array 2D: Batas wajar biaya bahan baku per porsi {minimal, maksimal}
-float batasBiaya[5][2] = {
+const float batasBiaya[5][2] = {
     {0, 0},            // index 0 tidak dipakai
     {7000, 8500},      // 1. SD
     {9000, 10500},     // 2. SMP
@@ -36,11 +39,11 @@ float batasBiaya[5][2] = {
 };
 
 // ==========================================
-// 3. UNION
+// 3. UNION (TAGGED UNION BERSAMA ENUM JENJANG)
 // ==========================================
 union Identitas {
-    int npsn;
-    int kodePosyandu;
+    int npsn;                 // Khusus SD, SMP, SMA (8 digit angka)
+    char kodePosyandu[16];    // Khusus Posyandu (alfanumerik, maks 15 karakter)
 };
 
 // ==========================================
@@ -68,42 +71,84 @@ int jumlah = 0;
 // ==========================================
 // FUNGSI BANTU INPUT (VALIDASI)
 // ==========================================
-int bacaInt(string pesan, int minVal, int maxVal) {
+bool sisaInputValid() {
+    while (cin.peek() != '\n' && cin.peek() != EOF) {
+        char c = cin.get();
+        if (c != ' ' && c != '\t' && c != '\r') {
+            cin.ignore(numeric_limits<streamsize>::max(), '\n');
+            return false;
+        }
+    }
+    if (cin.peek() == '\n') cin.get();
+    return true;
+}
+
+int bacaInt(const string &pesan, int minVal, int maxVal, const string &pesanError = "") {
     int x;
     while (true) {
         cout << pesan;
-        if (cin >> x && x >= minVal && x <= maxVal) {
-            cin.ignore(1000, '\n');
-            return x;
+        if (cin >> x) {
+            if (sisaInputValid()) {
+                if (x >= minVal && x <= maxVal) {
+                    return x;
+                }
+                if (!pesanError.empty()) {
+                    cout << pesanError << "\n";
+                } else {
+                    cout << "Input harus antara " << minVal << " sampai " << maxVal << "!\n";
+                }
+                continue;
+            }
+            cout << "Input tidak valid! Masukkan angka bulat.\n";
+            continue;
         }
         cin.clear();
-        cin.ignore(1000, '\n');
-        cout << "Input tidak valid!\n";
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        cout << "Input tidak valid! Masukkan angka bulat.\n";
     }
 }
 
-float bacaFloat(string pesan, float minVal) {
+float bacaFloat(const string &pesan, float minVal) {
     float x;
     while (true) {
         cout << pesan;
-        if (cin >> x && x >= minVal) {
-            cin.ignore(1000, '\n');
-            return x;
+        if (cin >> x) {
+            if (sisaInputValid()) {
+                if (x >= minVal) {
+                    return x;
+                }
+                cout << "Input tidak boleh kurang dari " << fixed << setprecision(0) << minVal << "!\n";
+                continue;
+            }
+            cout << "Input tidak valid! Masukkan angka.\n";
+            continue;
         }
         cin.clear();
-        cin.ignore(1000, '\n');
-        cout << "Input tidak valid!\n";
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        cout << "Input tidak valid! Masukkan angka.\n";
     }
 }
 
-string bacaTeks(string pesan) {
+string bacaTeks(const string &pesan) {
     string s;
-    do {
+    while (true) {
         cout << pesan;
         getline(cin, s);
-        if (s == "") cout << "Tidak boleh kosong!\n";
-    } while (s == "");
-    return s;
+        size_t awal = s.find_first_not_of(" \t\r\n");
+        if (awal != string::npos) {
+            size_t akhir = s.find_last_not_of(" \t\r\n");
+            return s.substr(awal, akhir - awal + 1);
+        }
+        cout << "Tidak boleh kosong!\n";
+    }
+}
+
+// Ambil identitas aktif dari union berdasarkan tag jenjang
+string ambilIdentitas(const Penerima &p) {
+    if (p.jenjang == POSYANDU) {
+        return string(p.id.kodePosyandu);
+    }
+    return to_string(p.id.npsn);
 }
 
 // Fungsi bantu tukar 2 data struct (dipakai di Sorting)
@@ -116,21 +161,21 @@ void tukarData(Penerima &a, Penerima &b) {
 // ==========================================
 // FUNGSI LOGIKA PERHITUNGAN & EVALUASI
 // ==========================================
-float hitungGizi(float g[], Jenjang j) {
-    float total = 0;
+float hitungGizi(const float g[], Jenjang j) {
+    float total = 0.0f;
     for (int i = 0; i < JUM_GIZI; i++) {
         float stdMin = standarGizi[j][i];
         float rasio = g[i] / stdMin;
-        float nilai = 0;
+        float nilai = 0.0f;
 
-        if (rasio < 1.0) {
-            nilai = rasio * 100.0;
-        } else if (rasio <= 1.8) {
-            nilai = 100.0;
+        if (rasio < 1.0f - 1e-4f) {
+            nilai = rasio * 100.0f;
+        } else if (rasio <= 1.8f + 1e-4f) {
+            nilai = 100.0f;
         } else {
-            float kelebihan = rasio - 1.8;
-            nilai = 100.0 - (kelebihan * 20.0);
-            if (nilai < 0) nilai = 0;
+            float kelebihan = rasio - 1.8f;
+            nilai = 100.0f - (kelebihan * 20.0f);
+            if (nilai < 0.0f) nilai = 0.0f;
         }
         total += nilai;
     }
@@ -143,8 +188,8 @@ void evaluasiPaket(Penerima &p) {
 
     for (int i = 0; i < JUM_GIZI; i++) {
         float stdMin = standarGizi[p.jenjang][i];
-        if (p.gramasi[i] < stdMin) adaKomponenKurang = true;
-        if (p.gramasi[i] > stdMin * 1.8) adaKomponenBerlebih = true;
+        if (p.gramasi[i] < stdMin - 1e-4f) adaKomponenKurang = true;
+        if (p.gramasi[i] > stdMin * 1.8f + 1e-4f) adaKomponenBerlebih = true;
     }
 
     bool giziBermasalah = (p.skor < SKOR_AMAN) || adaKomponenBerlebih;
@@ -161,22 +206,22 @@ void evaluasiPaket(Penerima &p) {
             ket += "Gizi Kurang";
         }
         if (adaKomponenBerlebih) {
-            if (ket != "") ket += ", ";
+            if (!ket.empty()) ket += ", ";
             ket += "Gizi Berlebih";
         }
         if (budgetKurang) {
-            if (ket != "") ket += ", ";
+            if (!ket.empty()) ket += ", ";
             ket += "Budget Kurang";
         }
         if (budgetBerlebih) {
-            if (ket != "") ket += ", ";
+            if (!ket.empty()) ket += ", ";
             ket += "Budget Berlebih";
         }
         p.keterangan = ket;
     }
 }
 
-bool resiSudahAda(string resi) {
+bool resiSudahAda(const string &resi) {
     for (int i = 0; i < jumlah; i++) {
         if (dataPenerima[i].resi == resi) return true;
     }
@@ -184,31 +229,30 @@ bool resiSudahAda(string resi) {
 }
 
 // ==========================================
-// FUNGSI CETAK TABEL DI LAYAR
+// FUNGSI CETAK TABEL (LAYAR & FILE)
 // ==========================================
-void cetakGaris() {
-    for (int i = 0; i < 128; i++) cout << "-";
-    cout << "\n";
+void cetakGaris(ostream &out) {
+    out << string(LEBAR_TABEL, '-') << "\n";
 }
 
-void cetakHeader() {
-    cetakGaris();
-    cout << left << setw(4) << "No" << setw(10) << "Resi" << setw(18) << "Nama"
-         << setw(10) << "Jenjang" << setw(11) << "NPSN/Kode" << setw(7) << "Porsi"
-         << setw(11) << "Biaya(Rp)" << setw(9) << "Skor" << setw(17) << "Status"
-         << "Keterangan\n";
-    cetakGaris();
+void cetakHeader(ostream &out) {
+    cetakGaris(out);
+    out << left << setw(4) << "No" << setw(11) << "Resi" << setw(20) << "Nama"
+        << setw(10) << "Jenjang" << setw(16) << "NPSN/Kode" << setw(7) << "Porsi"
+        << setw(11) << "Biaya(Rp)" << setw(9) << "Skor" << setw(17) << "Status"
+        << "Keterangan\n";
+    cetakGaris(out);
 }
 
-void cetakBaris(Penerima p, int no) {
-    int id = (p.jenjang == POSYANDU) ? p.id.kodePosyandu : p.id.npsn;
-    cout << left << setw(4) << no << setw(10) << p.resi.substr(0, 9)
-         << setw(18) << p.nama.substr(0, 17) << setw(10) << namaJenjang[p.jenjang]
-         << setw(11) << id << setw(7) << p.porsi
-         << fixed << setprecision(0) << setw(11) << p.biaya
-         << setprecision(2) << right << setw(6) << p.skor << "%  " << left
-         << setw(17) << (p.masalah ? "PERLU DIPERIKSA" : "SESUAI STANDAR")
-         << p.keterangan << "\n";
+void cetakBaris(ostream &out, const Penerima &p, int no) {
+    string idStr = ambilIdentitas(p);
+    out << left << setw(4) << no << setw(11) << p.resi.substr(0, 10)
+        << setw(20) << p.nama.substr(0, 19) << setw(10) << namaJenjang[p.jenjang]
+        << setw(16) << idStr.substr(0, 15) << setw(7) << p.porsi
+        << fixed << setprecision(0) << setw(11) << p.biaya
+        << setprecision(2) << right << setw(6) << p.skor << "%  " << left
+        << setw(17) << (p.masalah ? "PERLU DIPERIKSA" : "SESUAI STANDAR")
+        << p.keterangan << "\n";
 }
 
 // ==========================================
@@ -229,10 +273,17 @@ void tambahData() {
     cout << "\nPilih Jenjang:\n1. SD\n2. SMP\n3. SMA\n4. Posyandu\n";
     baru.jenjang = (Jenjang)bacaInt("Pilihan: ", 1, 4);
 
-    if (baru.jenjang == POSYANDU)
-        baru.id.kodePosyandu = bacaInt("Kode Posyandu: ", 0, 999999999);
-    else
-        baru.id.npsn = bacaInt("NPSN: ", 0, 999999999);
+    if (baru.jenjang == POSYANDU) {
+        string kode = bacaTeks("Kode Posyandu: ");
+        while (kode.length() >= sizeof(baru.id.kodePosyandu)) {
+            cout << "Kode Posyandu maksimal 15 karakter!\n";
+            kode = bacaTeks("Kode Posyandu: ");
+        }
+        strncpy(baru.id.kodePosyandu, kode.c_str(), sizeof(baru.id.kodePosyandu) - 1);
+        baru.id.kodePosyandu[sizeof(baru.id.kodePosyandu) - 1] = '\0';
+    } else {
+        baru.id.npsn = bacaInt("NPSN (8 digit angka): ", 10000000, 99999999, "Format NPSN tidak valid! Masukkan tepat 8 digit angka.");
+    }
 
     baru.porsi = bacaInt("Jumlah Porsi: ", 1, 999999999);
     baru.biaya = bacaFloat("Biaya per Porsi: Rp", 0);
@@ -271,11 +322,11 @@ void tampilData() {
         return;
     }
     cout << "\n=== DATA PENERIMA MBG ===\n";
-    cetakHeader();
+    cetakHeader(cout);
     for (int i = 0; i < jumlah; i++) {
-        cetakBaris(dataPenerima[i], i + 1);
+        cetakBaris(cout, dataPenerima[i], i + 1);
     }
-    cetakGaris();
+    cetakGaris(cout);
 }
 
 // ==========================================
@@ -290,7 +341,11 @@ void urutMasalah() {
     for (int i = 1; i < jumlah; i++) {
         Penerima kunci = dataPenerima[i];
         int j = i - 1;
-        while (j >= 0 && kunci.masalah && !dataPenerima[j].masalah) {
+        // Prioritaskan paket bermasalah; jika status sama, urutkan skor terendah dahulu
+        while (j >= 0 && (
+            (kunci.masalah && !dataPenerima[j].masalah) ||
+            (kunci.masalah == dataPenerima[j].masalah && kunci.skor < dataPenerima[j].skor)
+        )) {
             dataPenerima[j + 1] = dataPenerima[j];
             j--;
         }
@@ -316,7 +371,9 @@ void urutPorsi() {
                 terbesar = j;
             }
         }
-        tukarData(dataPenerima[i], dataPenerima[terbesar]);
+        if (terbesar != i) {
+            tukarData(dataPenerima[i], dataPenerima[terbesar]);
+        }
     }
     cout << "\nData berhasil diurutkan berdasarkan porsi!\n";
     tampilData();
@@ -366,9 +423,13 @@ void cariResi() {
         int tengah = kiri + (kanan - kiri) / 2;
 
         if (dataPenerima[tengah].resi == cari) {
-            Penerima p = dataPenerima[tengah];
+            const Penerima &p = dataPenerima[tengah];
             cout << "\nData ditemukan!\n"
+                 << "Resi       : " << p.resi << "\n"
                  << "Nama       : " << p.nama << "\n"
+                 << "Jenjang    : " << namaJenjang[p.jenjang] << "\n"
+                 << (p.jenjang == POSYANDU ? "Kode Psy.  : " : "NPSN       : ")
+                 << ambilIdentitas(p) << "\n"
                  << "Porsi      : " << p.porsi << "\n"
                  << "Biaya      : Rp" << fixed << setprecision(0) << p.biaya << "\n"
                  << "Skor Gizi  : " << setprecision(2) << p.skor << "%\n"
@@ -395,15 +456,19 @@ void cariJenjang() {
     Jenjang pilih = (Jenjang)bacaInt("Pilih jenjang: ", 1, 4);
 
     int no = 0;
-    cetakHeader();
     for (int i = 0; i < jumlah; i++) {
         if (dataPenerima[i].jenjang == pilih) {
+            if (no == 0) cetakHeader(cout);
             no++;
-            cetakBaris(dataPenerima[i], no);
+            cetakBaris(cout, dataPenerima[i], no);
         }
     }
-    cetakGaris();
-    if (no == 0) cout << "Data tidak ditemukan!\n";
+
+    if (no == 0) {
+        cout << "\nData untuk jenjang " << namaJenjang[pilih] << " tidak ditemukan!\n";
+    } else {
+        cetakGaris(cout);
+    }
 }
 
 // ==========================================
@@ -421,30 +486,23 @@ void simpanLaporan() {
         return;
     }
 
+    int totalPorsi = 0;
+    int jumlahBermasalah = 0;
+
     file << "=== LAPORAN MONITORING MBG ===\n";
-    for (int i = 0; i < 128; i++) file << "-";
-    file << "\n";
-    file << left << setw(4) << "No" << setw(10) << "Resi" << setw(18) << "Nama"
-         << setw(10) << "Jenjang" << setw(11) << "NPSN/Kode" << setw(7) << "Porsi"
-         << setw(11) << "Biaya(Rp)" << setw(9) << "Skor" << setw(17) << "Status"
-         << "Keterangan\n";
-    for (int i = 0; i < 128; i++) file << "-";
-    file << "\n";
+    cetakHeader(file);
 
     for (int i = 0; i < jumlah; i++) {
-        Penerima p = dataPenerima[i];
-        int id = (p.jenjang == POSYANDU) ? p.id.kodePosyandu : p.id.npsn;
-        file << left << setw(4) << (i + 1) << setw(10) << p.resi.substr(0, 9)
-             << setw(18) << p.nama.substr(0, 17) << setw(10) << namaJenjang[p.jenjang]
-             << setw(11) << id << setw(7) << p.porsi
-             << fixed << setprecision(0) << setw(11) << p.biaya
-             << setprecision(2) << right << setw(6) << p.skor << "%  " << left
-             << setw(17) << (p.masalah ? "PERLU DIPERIKSA" : "SESUAI STANDAR")
-             << p.keterangan << "\n";
+        cetakBaris(file, dataPenerima[i], i + 1);
+        totalPorsi += dataPenerima[i].porsi;
+        if (dataPenerima[i].masalah) jumlahBermasalah++;
     }
 
-    for (int i = 0; i < 128; i++) file << "-";
-    file << "\n";
+    cetakGaris(file);
+    file << "Total Penerima   : " << jumlah << " instansi\n"
+         << "Total Porsi      : " << totalPorsi << " porsi\n"
+         << "Sesuai Standar   : " << (jumlah - jumlahBermasalah) << " paket\n"
+         << "Perlu Diperiksa  : " << jumlahBermasalah << " paket\n";
     file.close();
 
     cout << "\nLaporan berhasil disimpan ke Laporan_MBG.txt!\n";
@@ -544,3 +602,4 @@ int main() {
     delete[] dataPenerima;
     return 0;
 }
+
